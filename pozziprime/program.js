@@ -2,6 +2,8 @@
    Code uniquement : aucune charge ni saisie ici. Les identifiants (id) ne doivent
    jamais changer : ce sont eux qui relient les saisies aux exercices. */
 const PROGRAM = {
+ "appName": "PozziPrime",
+ "storageKey": "pozziprime-v1",
  "sessions": {
   "s1": {
    "title": "Séance 1 — PEC · ÉPAULE · TRICEPS",

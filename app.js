@@ -1,21 +1,37 @@
-/* Kamass — logique de l'appli.
+/* Logique commune aux applis Kamass et PozziPrime (nom et clé de stockage dans program.js).
    Les saisies sont stockées dans localStorage sous STORAGE_KEY, totalement
    séparées du programme (program.js) : modifier le code ne les efface jamais. */
 (function () {
   "use strict";
 
-  // Clé conservée telle quelle malgré le renommage en « Kamass » : la changer ferait perdre les saisies.
-  var STORAGE_KEY = "kamal-muscu-v1";
+  // Clé définie dans program.js — ne jamais la changer : ce serait perdre les saisies.
+  var STORAGE_KEY = PROGRAM.storageKey;
 
   /* ---------- Stockage ---------- */
-  // Structure : { logs: { "AAAA-MM-JJ": { "s1e1": [ {kg:"80", reps:"8"}, … ] } } }
+  // Structure :
+  // { logs:    { "AAAA-MM-JJ": { "s1e1": { name: "Exercice fait", sets: [ {kg:"80", reps:"8"}, … ] } } },
+  //   choices: { "s1e1": "Alternative choisie" } }   (exercice utilisé par défaut pour ce créneau)
   function load() {
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
       var data = raw ? JSON.parse(raw) : null;
-      if (data && typeof data === "object" && data.logs) return data;
+      if (data && typeof data === "object" && data.logs) {
+        data.choices = data.choices || {};
+        // Ancien format (tableau de séries sans nom d'exercice) : conversion sans perte
+        var names = {};
+        Object.keys(PROGRAM.sessions).forEach(function (k) {
+          PROGRAM.sessions[k].exercises.forEach(function (ex) { names[ex.id] = ex.name; });
+        });
+        Object.keys(data.logs).forEach(function (d) {
+          Object.keys(data.logs[d]).forEach(function (slot) {
+            var v = data.logs[d][slot];
+            if (Array.isArray(v)) data.logs[d][slot] = { name: names[slot] || slot, sets: v };
+          });
+        });
+        return data;
+      }
     } catch (e) { /* données illisibles : on ne les écrase pas */ }
-    return { logs: {} };
+    return { logs: {}, choices: {} };
   }
   var db = load();
 
@@ -64,13 +80,26 @@
       return (s.kg || "?") + " kg × " + (s.reps || "?");
     }).join("  ·  ");
   }
-  // Toutes les séances passées où l'exercice a des valeurs, plus récentes d'abord
-  function historyFor(ex) {
-    return Object.keys(db.logs).sort().reverse().filter(function (d) {
-      var s = db.logs[d][ex.id];
-      return s && s.some(hasValue);
-    }).map(function (d) { return { date: d, sets: db.logs[d][ex.id] }; });
+  // Exercice effectivement fait pour un créneau à une date donnée
+  function entryOf(date, ex) { var d = db.logs[date]; return d && d[ex.id]; }
+  function nameFor(date, ex) {
+    var e = entryOf(date, ex);
+    return (e && e.name) || db.choices[ex.id] || ex.name;
   }
+  // Toutes les séances où cet exercice (par son nom) a des valeurs, plus récentes d'abord
+  function historyFor(name) {
+    var out = [];
+    Object.keys(db.logs).sort().reverse().forEach(function (d) {
+      var day = db.logs[d];
+      Object.keys(day).forEach(function (slot) {
+        var e = day[slot];
+        if (e && e.name === name && e.sets && e.sets.some(hasValue)) out.push({ date: d, sets: e.sets });
+      });
+    });
+    return out;
+  }
+  function isTimedName(name) { return name === "Gainage" || name === "Planche"; }
+  function isTimed(ex, name) { return name === ex.name ? !!ex.timed || isTimedName(name) : isTimedName(name); }
 
   var app = document.getElementById("app");
 
@@ -83,7 +112,7 @@
   var MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
   function hasSessionData(dateKey, sid) {
     var day = db.logs[dateKey];
-    return !!day && PROGRAM.sessions[sid].exercises.some(function (ex) { var v = day[ex.id]; return v && v.some(hasValue); });
+    return !!day && PROGRAM.sessions[sid].exercises.some(function (ex) { var v = day[ex.id]; return v && v.sets && v.sets.some(hasValue); });
   }
 
   function renderHome(offset) {
@@ -97,7 +126,7 @@
 
     app.innerHTML = "";
     app.appendChild(el("header", { cls: "top" }, [
-      el("h1", { text: "Kamass" }),
+      el("h1", { text: PROGRAM.appName }),
       el("p", { cls: "sub", text: "Aujourd'hui : " + fmtDate(today) })
     ]));
     app.appendChild(el("nav", { cls: "weeknav" }, [
@@ -161,74 +190,97 @@
       el("p", { cls: "sub", text: "Séance du " + fmtDate(date) + " — sauvegarde automatique" })
     ]));
 
-    s.exercises.forEach(function (ex, idx) {
-      var saved = (db.logs[date] && db.logs[date][ex.id]) || [];
-      var card = el("section", { cls: "ex" });
-
-      card.appendChild(el("h2", { text: (idx + 1) + ". " + ex.name }));
-      card.appendChild(el("p", { cls: "meta" }, [
-        el("span", { cls: "pill", text: ex.scheme }),
-        el("span", { cls: "pill", text: "Repos " + ex.rest })
-      ]));
-      card.appendChild(el("details", { cls: "tip" }, [
-        el("summary", { text: "Consigne" }),
-        el("p", { text: ex.tip })
-      ]));
-
-      // Lignes de séries
-      var grid = el("div", { cls: "sets" });
-      for (var i = 0; i < ex.sets; i++) {
-        var optional = ex.optional && i >= ex.sets - ex.optional;
-        var v = saved[i] || {};
-        var row = el("div", { cls: "set" + (optional ? " opt" : "") }, [
-          el("span", { cls: "n", text: "S" + (i + 1) + (optional ? "*" : "") })
-        ]);
-        if (ex.timed) {
-          row.appendChild(field(date, ex, i, "sec", v.sec, "numeric", "sec"));
-        } else {
-          row.appendChild(field(date, ex, i, "kg", v.kg, "decimal", "kg"));
-          row.appendChild(field(date, ex, i, "reps", v.reps, "numeric", "reps"));
-        }
-        grid.appendChild(row);
-      }
-      card.appendChild(grid);
-      if (ex.optional) card.appendChild(el("p", { cls: "note", text: "* série optionnelle" }));
-
-      // Dernière performance (séance antérieure à aujourd'hui)
-      var hist = historyFor(ex);
-      var last = hist.filter(function (h) { return h.date < date; })[0];
-      card.appendChild(el("p", { cls: "last", text: last
-        ? "Dernière fois (" + fmtDate(last.date) + ") : " + setsText(ex, last.sets)
-        : "Dernière fois : —" }));
-
-      // Historique (lecture seule)
-      var histBox = el("div", { cls: "hist", hidden: "" });
-      var btn = el("button", { cls: "hist-btn", type: "button", text: "Historique", onclick: function () {
-        if (histBox.hasAttribute("hidden")) {
-          histBox.innerHTML = "";
-          var h = historyFor(ex);
-          if (!h.length) histBox.appendChild(el("p", { text: "Aucune séance enregistrée." }));
-          h.forEach(function (e) {
-            histBox.appendChild(el("p", null, [
-              el("b", { text: fmtDate(e.date) }), document.createTextNode("  " + setsText(ex, e.sets))
-            ]));
-          });
-          histBox.removeAttribute("hidden");
-        } else histBox.setAttribute("hidden", "");
-      } });
-      card.appendChild(btn);
-      card.appendChild(histBox);
-      app.appendChild(card);
-    });
-
-    app.appendChild(el("section", { cls: "ex cardio" }, [
+    s.exercises.forEach(function (ex, idx) { app.appendChild(exerciseCard(date, ex, idx)); });
+    if (PROGRAM.cardio) app.appendChild(el("section", { cls: "ex cardio" }, [
       el("h2", { text: "Fin de séance" }),
       el("p", { text: PROGRAM.cardio })
     ]));
     window.scrollTo(0, 0);
   }
 
-  function field(date, ex, i, key, value, mode, label) {
+  function exerciseCard(date, ex, idx) {
+    var name = nameFor(date, ex);
+    var timed = isTimed(ex, name);
+    var entry = entryOf(date, ex);
+    var saved = (entry && entry.sets) || [];
+    var card = el("section", { cls: "ex" });
+
+    card.appendChild(el("h2", { text: (idx + 1) + ". " + name }));
+    if (name !== ex.name) card.appendChild(el("p", { cls: "swapped", text: "Alternative — programme : " + ex.name }));
+
+    // Bouton « Alternatives » : un menu natif (roue iOS) superposé au bouton
+    var sel = el("select", { "aria-label": "Choisir une alternative" });
+    var og0 = el("optgroup", { label: "Programme" });
+    og0.appendChild(el("option", { value: ex.name, text: ex.name }));
+    sel.appendChild(og0);
+    var groups = PROGRAM.alternatives.slice().sort(function (x, y) {
+      return (y.group === ex.group) - (x.group === ex.group);
+    });
+    groups.forEach(function (g) {
+      var og = el("optgroup", { label: g.group });
+      g.exercises.forEach(function (n) { og.appendChild(el("option", { value: n, text: n })); });
+      sel.appendChild(og);
+    });
+    sel.value = name;
+    if (sel.value !== name) sel.selectedIndex = 0;
+    sel.addEventListener("change", function () {
+      var n = sel.value;
+      if (n === ex.name) delete db.choices[ex.id]; else db.choices[ex.id] = n;
+      var e = entryOf(date, ex);
+      if (e) e.name = n;
+      save();
+      card.replaceWith(exerciseCard(date, ex, idx));
+    });
+    card.appendChild(el("p", { cls: "meta" }, [
+      el("span", { cls: "pill", text: ex.scheme || ex.sets + " séries" }),
+      ex.rest ? el("span", { cls: "pill", text: "Repos " + ex.rest }) : null,
+      el("span", { cls: "alt" }, [el("span", { cls: "pill alt-btn", text: "Alternatives ⇄" }), sel])
+    ]));
+    if (ex.tip && name === ex.name) card.appendChild(el("details", { cls: "tip" }, [
+      el("summary", { text: "Consigne" }),
+      el("p", { text: ex.tip })
+    ]));
+
+    var grid = el("div", { cls: "sets" });
+    for (var i = 0; i < ex.sets; i++) {
+      var v = saved[i] || {};
+      var optional = ex.optional && i >= ex.sets - ex.optional;
+      var row = el("div", { cls: "set" + (optional ? " opt" : "") }, [el("span", { cls: "n", text: "S" + (i + 1) + (optional ? "*" : "") })]);
+      if (timed) row.appendChild(field(date, ex, i, "sec", v.sec, "numeric", "sec", name));
+      else {
+        row.appendChild(field(date, ex, i, "kg", v.kg, "decimal", "kg", name));
+        row.appendChild(field(date, ex, i, "reps", v.reps, "numeric", "reps", name));
+      }
+      grid.appendChild(row);
+    }
+    card.appendChild(grid);
+    if (ex.optional) card.appendChild(el("p", { cls: "note", text: "* série optionnelle" }));
+
+    var fmt = { timed: timed };
+    var last = historyFor(name).filter(function (h) { return h.date < date; })[0];
+    card.appendChild(el("p", { cls: "last", text: last
+      ? "Dernière fois (" + fmtDate(last.date) + ") : " + setsText(fmt, last.sets)
+      : "Dernière fois : —" }));
+
+    var histBox = el("div", { cls: "hist", hidden: "" });
+    card.appendChild(el("button", { cls: "hist-btn", type: "button", text: "Historique", onclick: function () {
+      if (histBox.hasAttribute("hidden")) {
+        histBox.innerHTML = "";
+        var h = historyFor(name);
+        if (!h.length) histBox.appendChild(el("p", { text: "Aucune séance enregistrée." }));
+        h.forEach(function (e) {
+          histBox.appendChild(el("p", null, [
+            el("b", { text: fmtDate(e.date) }), document.createTextNode("  " + setsText(fmt, e.sets))
+          ]));
+        });
+        histBox.removeAttribute("hidden");
+      } else histBox.setAttribute("hidden", "");
+    } }));
+    card.appendChild(histBox);
+    return card;
+  }
+
+  function field(date, ex, i, key, value, mode, label, name) {
     var input = el("input", {
       type: "text", inputmode: mode, autocomplete: "off",
       pattern: mode === "numeric" ? "[0-9]*" : "[0-9]*[.,]?[0-9]*",
@@ -238,10 +290,10 @@
     input.addEventListener("input", function () {
       var val = input.value.trim().replace(".", ",");
       var day = db.logs[date] || (db.logs[date] = {});
-      var sets = day[ex.id] || (day[ex.id] = []);
+      var entry = day[ex.id] || (day[ex.id] = { name: name, sets: [] });
+      var sets = entry.sets;
       while (sets.length <= i) sets.push({});
       if (val === "") delete sets[i][key]; else sets[i][key] = val;
-      // Nettoyage des entrées vides
       while (sets.length && !hasValue(sets[sets.length - 1])) sets.pop();
       if (!sets.length) delete day[ex.id];
       if (!Object.keys(day).length) delete db.logs[date];

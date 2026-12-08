@@ -1,11 +1,11 @@
-/* PozziPrime — logique de l'appli.
+/* Logique commune aux applis Kamass et PozziPrime (nom et clé de stockage dans program.js).
    Les saisies sont stockées dans localStorage sous STORAGE_KEY, totalement
    séparées du programme (program.js) : modifier le code ne les efface jamais. */
 (function () {
   "use strict";
 
-  // Ne jamais changer cette clé : ce serait perdre les saisies.
-  var STORAGE_KEY = "pozziprime-v1";
+  // Clé définie dans program.js — ne jamais la changer : ce serait perdre les saisies.
+  var STORAGE_KEY = PROGRAM.storageKey;
 
   /* ---------- Stockage ---------- */
   // Structure :
@@ -15,7 +15,21 @@
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
       var data = raw ? JSON.parse(raw) : null;
-      if (data && typeof data === "object" && data.logs) { data.choices = data.choices || {}; return data; }
+      if (data && typeof data === "object" && data.logs) {
+        data.choices = data.choices || {};
+        // Ancien format (tableau de séries sans nom d'exercice) : conversion sans perte
+        var names = {};
+        Object.keys(PROGRAM.sessions).forEach(function (k) {
+          PROGRAM.sessions[k].exercises.forEach(function (ex) { names[ex.id] = ex.name; });
+        });
+        Object.keys(data.logs).forEach(function (d) {
+          Object.keys(data.logs[d]).forEach(function (slot) {
+            var v = data.logs[d][slot];
+            if (Array.isArray(v)) data.logs[d][slot] = { name: names[slot] || slot, sets: v };
+          });
+        });
+        return data;
+      }
     } catch (e) { /* données illisibles : on ne les écrase pas */ }
     return { logs: {}, choices: {} };
   }
@@ -85,6 +99,7 @@
     return out;
   }
   function isTimedName(name) { return name === "Gainage" || name === "Planche"; }
+  function isTimed(ex, name) { return name === ex.name ? !!ex.timed || isTimedName(name) : isTimedName(name); }
 
   var app = document.getElementById("app");
 
@@ -111,7 +126,7 @@
 
     app.innerHTML = "";
     app.appendChild(el("header", { cls: "top" }, [
-      el("h1", { text: "PozziPrime" }),
+      el("h1", { text: PROGRAM.appName }),
       el("p", { cls: "sub", text: "Aujourd'hui : " + fmtDate(today) })
     ]));
     app.appendChild(el("nav", { cls: "weeknav" }, [
@@ -176,12 +191,16 @@
     ]));
 
     s.exercises.forEach(function (ex, idx) { app.appendChild(exerciseCard(date, ex, idx)); });
+    if (PROGRAM.cardio) app.appendChild(el("section", { cls: "ex cardio" }, [
+      el("h2", { text: "Fin de séance" }),
+      el("p", { text: PROGRAM.cardio })
+    ]));
     window.scrollTo(0, 0);
   }
 
   function exerciseCard(date, ex, idx) {
     var name = nameFor(date, ex);
-    var timed = isTimedName(name);
+    var timed = isTimed(ex, name);
     var entry = entryOf(date, ex);
     var saved = (entry && entry.sets) || [];
     var card = el("section", { cls: "ex" });
@@ -213,14 +232,20 @@
       card.replaceWith(exerciseCard(date, ex, idx));
     });
     card.appendChild(el("p", { cls: "meta" }, [
-      el("span", { cls: "pill", text: ex.sets + " séries" }),
+      el("span", { cls: "pill", text: ex.scheme || ex.sets + " séries" }),
+      ex.rest ? el("span", { cls: "pill", text: "Repos " + ex.rest }) : null,
       el("span", { cls: "alt" }, [el("span", { cls: "pill alt-btn", text: "Alternatives ⇄" }), sel])
+    ]));
+    if (ex.tip && name === ex.name) card.appendChild(el("details", { cls: "tip" }, [
+      el("summary", { text: "Consigne" }),
+      el("p", { text: ex.tip })
     ]));
 
     var grid = el("div", { cls: "sets" });
     for (var i = 0; i < ex.sets; i++) {
       var v = saved[i] || {};
-      var row = el("div", { cls: "set" }, [el("span", { cls: "n", text: "S" + (i + 1) })]);
+      var optional = ex.optional && i >= ex.sets - ex.optional;
+      var row = el("div", { cls: "set" + (optional ? " opt" : "") }, [el("span", { cls: "n", text: "S" + (i + 1) + (optional ? "*" : "") })]);
       if (timed) row.appendChild(field(date, ex, i, "sec", v.sec, "numeric", "sec", name));
       else {
         row.appendChild(field(date, ex, i, "kg", v.kg, "decimal", "kg", name));
@@ -229,6 +254,7 @@
       grid.appendChild(row);
     }
     card.appendChild(grid);
+    if (ex.optional) card.appendChild(el("p", { cls: "note", text: "* série optionnelle" }));
 
     var fmt = { timed: timed };
     var last = historyFor(name).filter(function (h) { return h.date < date; })[0];

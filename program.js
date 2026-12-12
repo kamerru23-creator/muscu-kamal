@@ -4,7 +4,6 @@
 const PROGRAM = {
   appName: "Kamass",
   storageKey: "kamal-muscu-v1", // ancienne clé conservée pour garder les saisies
-  cloudBackup: true, // sauvegarde en ligne + récap PDF du dimanche (voir sauvegarde/)
   sessions: {
     s1: {
       title: "Séance 1 — Pectoraux, Épaules, Triceps",

@@ -127,9 +127,21 @@
       : (offset < 0 ? "Il y a " + (-offset) + " semaines" : "Dans " + offset + " semaines");
 
     app.innerHTML = "";
-    app.appendChild(el("header", { cls: "top" }, [
-      el("h1", { text: PROGRAM.appName }),
-      el("p", { cls: "sub", text: "Aujourd'hui : " + fmtDate(today) })
+    var now = new Date();
+    var JOURS = ["Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi"];
+    var todayPlan = PROGRAM.week[todayIndex()];
+    var todaySession = todayPlan.session ? PROGRAM.sessions[todayPlan.session] : null;
+    app.appendChild(el("header", { cls: "hero" }, [
+      el("div", { cls: "brand" }, [
+        el("img", { cls: "logo", src: "icon-180.png", alt: "" }),
+        el("h1", { text: PROGRAM.appName })
+      ]),
+      el("div", { cls: "today-box" }, [
+        el("span", { cls: "today-label", text: "Aujourd'hui" }),
+        el("span", { cls: "today-date", text: JOURS[now.getDay()] + " " + now.getDate() + " " + MONTHS[now.getMonth()] }),
+        el("span", { cls: "today-plan" + (todaySession ? "" : " rest"),
+          text: todaySession ? todaySession.title.split(" — ")[0] : "Repos" })
+      ])
     ]));
     app.appendChild(el("nav", { cls: "weeknav" }, [
       el("a", { cls: "wbtn", href: "#/w/" + (offset - 1), "aria-label": "Semaine précédente", text: "‹" }),

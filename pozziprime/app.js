@@ -131,7 +131,10 @@
     var JOURS = ["Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi"];
     var todayPlan = PROGRAM.week[todayIndex()];
     var todaySession = todayPlan.session ? PROGRAM.sessions[todayPlan.session] : null;
-    app.appendChild(el("header", { cls: "hero" }, [
+    if (PROGRAM.logo) app.appendChild(el("header", { cls: "hero-logo" }, [
+      el("img", { src: PROGRAM.logo, alt: PROGRAM.appName })
+    ]));
+    else app.appendChild(el("header", { cls: "hero" }, [
       el("div", { cls: "brand" }, [
         el("img", { cls: "logo", src: "icon-180.png", alt: "" }),
         el("h1", { text: PROGRAM.appName })

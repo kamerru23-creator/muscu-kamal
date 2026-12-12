@@ -186,8 +186,8 @@
     var area = el("textarea", { rows: "3", placeholder: "Colle ici les données copiées depuis l'autre icône…", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
     box.appendChild(el("p", { cls: "tr-help", text: "1. Dans l'ancienne icône : « Copier mes données ». 2. Dans la nouvelle : colle-les ci-dessous puis « Importer ». Rien n'est effacé : seules les saisies manquantes sont ajoutées." }));
     box.appendChild(el("button", { type: "button", cls: "tr-btn", text: "Copier mes données", onclick: function () {
-      // Encodé en base64 : uniquement lettres/chiffres, rien que le clavier ou le presse-papiers puisse abîmer
-      var txt = MARK + btoa(unescape(encodeURIComponent(JSON.stringify(db))));
+      // Encodé en hexadécimal (0-9, a-f) : insensible aux majuscules/minuscules et aux guillemets
+      var txt = MARK + toHex(JSON.stringify(db));
       var n = Object.keys(db.logs).length;
       function ok() { msg.textContent = "✓ Copié (" + n + " jour" + (n > 1 ? "s" : "") + " de séances). Ouvre la nouvelle icône et colle."; }
       function fallback() { area.value = txt; area.focus(); area.select(); try { document.execCommand("copy"); ok(); } catch (e) { msg.textContent = "Sélectionne le texte et copie-le."; } }
@@ -200,7 +200,10 @@
       if (data === "vide") { msg.textContent = "La case est vide : appuie longuement dedans puis « Coller »."; return; }
       if (!data) {
         var v = area.value.trim();
-        msg.textContent = "Données illisibles (" + v.length + " caractères, début : « " + v.slice(0, 25) + "… »). Recopie-les depuis l'ancienne icône.";
+        var odd = v.replace(/[A-Za-z0-9+\/=:\-\s]/g, "");
+        msg.textContent = "Données illisibles (" + v.length + " caractères, début : « " + v.slice(0, 25) + "… »" +
+          (odd ? ", caractères inattendus : " + odd.slice(0, 10).split("").map(function (ch) { return "U+" + ch.charCodeAt(0).toString(16).toUpperCase(); }).join(" ") : "") +
+          "). Ferme et rouvre l'ancienne icône, puis recopie.";
         return;
       }
       if (!data || typeof data !== "object" || !data.logs) { msg.textContent = "Ce ne sont pas des données de l'appli."; return; }
@@ -223,14 +226,33 @@
     box.appendChild(msg);
     return box;
   }
-  // Lecture tolérante : nouveau format (base64) ou ancien (JSON), espaces et guillemets typographiques corrigés
+  function toHex(str) {
+    var bytes = unescape(encodeURIComponent(str)), out = "";
+    for (var i = 0; i < bytes.length; i++) out += (bytes.charCodeAt(i) < 16 ? "0" : "") + bytes.charCodeAt(i).toString(16);
+    return out;
+  }
+  function fromHex(hex) {
+    var bytes = "";
+    for (var i = 0; i < hex.length; i += 2) bytes += String.fromCharCode(parseInt(hex.substr(i, 2), 16));
+    return decodeURIComponent(escape(bytes));
+  }
+  // Lecture tolérante : hexadécimal (actuel), base64 (version précédente) ou JSON (première version).
+  // Le repère est cherché sans tenir compte des majuscules ; espaces et caractères invisibles sont ignorés.
   function decodeTransfer(raw) {
     var t = String(raw || "").trim();
     if (!t) return "vide";
-    var i = t.indexOf(MARK);
-    if (i >= 0) t = t.slice(i + MARK.length);
-    else if (/^https?:\/\//i.test(t)) return "lien";
-    var b = t.replace(/\s+/g, "");
+    var i = t.toUpperCase().indexOf(MARK);
+    if (i >= 0) {
+      t = t.slice(i + MARK.length);
+      var k = t.toUpperCase().indexOf(MARK); // collé deux fois : on garde le premier exemplaire
+      if (k >= 0) t = t.slice(0, k);
+    } else if (/^https?:\/\//i.test(t)) return "lien";
+    var c = t.replace(/[\s\u200B-\u200D\u2060\uFEFF]+/g, "");
+    if (/^[0-9a-f]+$/i.test(c) && c.length % 2 === 0) {
+      try { return JSON.parse(fromHex(c.toLowerCase())); } catch (e) {}
+    }
+    var b = c.replace(/[^A-Za-z0-9+/=_-]/g, "").replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+    while (b.length % 4) b += "=";
     try { return JSON.parse(decodeURIComponent(escape(atob(b)))); } catch (e) {}
     var j = t.replace(/[\u201C\u201D\u201E\u00AB\u00BB\u2033]/g, '"').replace(/[\u2018\u2019]/g, "'");
     var a = j.indexOf("{"), z = j.lastIndexOf("}");

@@ -98,3 +98,15 @@ a.card:active { background: var(--card2); }
 .today-plan.rest { color: var(--muted); background: var(--card2); }
 .hero-logo { display: block; padding: 18px 0 14px; }
 .hero-logo img { display: block; width: 100%; max-width: 420px; height: auto; margin: 0 auto; }
+
+/* Transfert de données */
+.transfer { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 10px; }
+.transfer summary { color: var(--muted); font-size: 14px; padding: 6px 0; }
+.tr-help { font-size: 13px; color: var(--muted); margin: 4px 0 10px; }
+.transfer textarea {
+  width: 100%; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 10px; padding: 10px; margin: 8px 0; -webkit-appearance: none; resize: vertical;
+}
+.tr-btn { width: 100%; height: 48px; border-radius: 10px; border: 1px solid var(--accent); background: transparent; color: var(--accent); font: 600 16px -apple-system, system-ui, sans-serif; }
+.tr-msg { font-size: 14px; color: var(--accent2); margin: 8px 0 0; }
+.tr-msg:empty { display: none; }

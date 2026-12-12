@@ -1,7 +1,7 @@
 /* Service worker : network-first (toujours la dernière version du code quand
    il y a du réseau), cache en secours pour le hors-ligne.
    Il ne touche JAMAIS à localStorage : les saisies ne sont pas concernées. */
-const CACHE = "kamass-v8";
+const CACHE = "kamass-v9";
 const FILES = [
   "./", "index.html", "style.css", "program.js", "app.js",
   "manifest.json", "icon-180.png", "icon-512.png", "logo-kmlift.png"

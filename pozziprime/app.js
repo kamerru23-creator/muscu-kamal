@@ -173,7 +173,57 @@
       list.appendChild(el("li", null, [item]));
     });
     app.appendChild(list);
+    app.appendChild(transferPanel());
     window.scrollTo(0, 0);
+  }
+
+  /* ---------- Transfert des saisies vers une autre icône / un autre téléphone ---------- */
+  var MARK = "MUSCU-DONNEES:";
+  function transferPanel() {
+    var box = el("details", { cls: "transfer" });
+    box.appendChild(el("summary", { text: "Transférer mes données" }));
+    var msg = el("p", { cls: "tr-msg" });
+    var area = el("textarea", { rows: "3", placeholder: "Colle ici les données copiées depuis l'autre icône…", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+    box.appendChild(el("p", { cls: "tr-help", text: "1. Dans l'ancienne icône : « Copier mes données ». 2. Dans la nouvelle : colle-les ci-dessous puis « Importer ». Rien n'est effacé : seules les saisies manquantes sont ajoutées." }));
+    box.appendChild(el("button", { type: "button", cls: "tr-btn", text: "Copier mes données", onclick: function () {
+      var txt = MARK + JSON.stringify(db);
+      var n = Object.keys(db.logs).length;
+      function ok() { msg.textContent = "✓ Copié (" + n + " jour" + (n > 1 ? "s" : "") + " de séances). Ouvre la nouvelle icône et colle."; }
+      function fallback() { area.value = txt; area.focus(); area.select(); try { document.execCommand("copy"); ok(); } catch (e) { msg.textContent = "Sélectionne le texte et copie-le."; } }
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, fallback); else fallback();
+    } }));
+    box.appendChild(area);
+    box.appendChild(el("button", { type: "button", cls: "tr-btn", text: "Importer", onclick: function () {
+      var t = area.value.trim();
+      if (t.indexOf(MARK) === 0) t = t.slice(MARK.length);
+      var data;
+      try { data = JSON.parse(t); } catch (e) { msg.textContent = "Données illisibles : recopie-les depuis l'ancienne icône."; return; }
+      if (!data || typeof data !== "object" || !data.logs) { msg.textContent = "Ce ne sont pas des données de l'appli."; return; }
+      var added = 0;
+      Object.keys(data.logs).forEach(function (d) {
+        Object.keys(data.logs[d] || {}).forEach(function (slot) {
+          var v = data.logs[d][slot];
+          if (Array.isArray(v)) v = { name: slotName(slot), sets: v };
+          if (!v || !v.sets) return;
+          var day = db.logs[d] || (db.logs[d] = {});
+          if (!day[slot]) { day[slot] = v; added++; }
+        });
+      });
+      Object.keys(data.choices || {}).forEach(function (k) { if (!db.choices[k]) db.choices[k] = data.choices[k]; });
+      save();
+      area.value = "";
+      renderHome(currentWeek || 0);
+      alert(added ? "✓ " + added + " exercice" + (added > 1 ? "s" : "") + " importé" + (added > 1 ? "s" : "") + "." : "Rien de nouveau à importer : tout était déjà là.");
+    } }));
+    box.appendChild(msg);
+    return box;
+  }
+  function slotName(slot) {
+    var n = slot;
+    Object.keys(PROGRAM.sessions).forEach(function (k) {
+      PROGRAM.sessions[k].exercises.forEach(function (ex) { if (ex.id === slot) n = ex.name; });
+    });
+    return n;
   }
 
   // Balayage gauche/droite sur l'accueil pour changer de semaine

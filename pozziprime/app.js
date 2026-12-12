@@ -259,10 +259,12 @@
     if (ex.optional) card.appendChild(el("p", { cls: "note", text: "* série optionnelle" }));
 
     var fmt = { timed: timed };
-    var last = historyFor(name).filter(function (h) { return h.date < date; })[0];
-    card.appendChild(el("p", { cls: "last", text: last
-      ? "Dernière fois (" + fmtDate(last.date) + ") : " + setsText(fmt, last.sets)
-      : "Dernière fois : —" }));
+    if (PROGRAM.showLast !== false) { // ligne « Dernière fois » (désactivée dans Kamass)
+      var last = historyFor(name).filter(function (h) { return h.date < date; })[0];
+      card.appendChild(el("p", { cls: "last", text: last
+        ? "Dernière fois (" + fmtDate(last.date) + ") : " + setsText(fmt, last.sets)
+        : "Dernière fois : —" }));
+    }
 
     var histBox = el("div", { cls: "hist", hidden: "" });
     card.appendChild(el("button", { cls: "hist-btn", type: "button", text: "Historique", onclick: function () {

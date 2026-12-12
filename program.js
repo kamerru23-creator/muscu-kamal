@@ -4,6 +4,7 @@
 const PROGRAM = {
   appName: "Kamass",
   storageKey: "kamal-muscu-v1", // ancienne clé conservée pour garder les saisies
+  showLast: false, // pas de ligne « Dernière fois » : l'Historique suffit
   sessions: {
     s1: {
       title: "Séance 1 — Pectoraux, Épaules, Triceps",

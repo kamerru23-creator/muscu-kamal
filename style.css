@@ -84,3 +84,19 @@ a.card:active { background: var(--card2); }
   position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0;
   font-size: 16px; -webkit-appearance: none; appearance: none;
 }
+
+.cloud { margin-top: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.cloud h2 { font-size: 16px; margin: 0 0 4px; }
+.cloud-status { margin: 0; font-size: 14px; color: var(--muted); }
+.cloud-form { margin-top: 10px; display: grid; gap: 8px; }
+.cloud-form.hidden { display: none; }
+.cloud-form input {
+  width: 100%; height: 48px; font-size: 16px; color: var(--text); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; -webkit-appearance: none; outline: none;
+}
+.cloud-form input:focus { border-color: var(--accent); }
+.cloud-btn { height: 48px; border: 0; border-radius: 10px; background: var(--accent); color: #000; font: 600 16px inherit; font-family: inherit; }
+.cloud-msg { margin: 0; font-size: 14px; color: var(--accent2); }
+.cloud-msg:empty { display: none; }
+.cloud-links { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.cloud-link { background: none; border: 0; padding: 6px 0; color: var(--accent); font-size: 14px; font-family: inherit; text-decoration: none; }

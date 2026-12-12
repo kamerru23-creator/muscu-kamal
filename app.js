@@ -10,13 +10,17 @@
   /* ---------- Stockage ---------- */
   // Structure :
   // { logs:    { "AAAA-MM-JJ": { "s1e1": { name: "Exercice fait", sets: [ {kg:"80", reps:"8"}, … ] } } },
-  //   choices: { "s1e1": "Alternative choisie" } }   (exercice utilisé par défaut pour ce créneau)
+  //   choices: { "s1e1": "Alternative choisie" },   (exercice utilisé par défaut pour ce créneau)
+  //   stamps:  { "AAAA-MM-JJ": 1734000000000 },     (dernière modification de chaque jour, pour la sauvegarde en ligne)
+  //   choicesStamp: 1734000000000 }
   function load() {
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
       var data = raw ? JSON.parse(raw) : null;
       if (data && typeof data === "object" && data.logs) {
         data.choices = data.choices || {};
+        data.stamps = data.stamps || {};
+        data.choicesStamp = data.choicesStamp || 0;
         // Ancien format (tableau de séries sans nom d'exercice) : conversion sans perte
         var names = {};
         Object.keys(PROGRAM.sessions).forEach(function (k) {
@@ -30,8 +34,11 @@
         });
         return data;
       }
-    } catch (e) { /* données illisibles : on ne les écrase pas */ }
-    return { logs: {}, choices: {} };
+    } catch (e) {
+      // Données illisibles : on les met de côté avant toute nouvelle écriture
+      try { localStorage.setItem(STORAGE_KEY + "-illisible-" + Date.now(), localStorage.getItem(STORAGE_KEY)); } catch (e2) {}
+    }
+    return { logs: {}, choices: {}, stamps: {}, choicesStamp: 0 };
   }
   var db = load();
 
@@ -39,6 +46,144 @@
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(db)); }
     catch (e) { alert("Impossible d'enregistrer (stockage plein ou bloqué)."); }
   }
+  // Enregistre une modification faite par l'utilisateur, puis la sauvegarde en ligne
+  function changed(date) {
+    if (date) db.stamps[date] = Date.now(); else db.choicesStamp = Date.now();
+    save();
+    Cloud.schedule();
+  }
+
+  /* ---------- Sauvegarde en ligne (Google Apps Script de l'utilisateur) ----------
+     Les données restent d'abord sur le téléphone. Si une adresse de sauvegarde est
+     configurée, une copie est envoyée à chaque modification vers le Google Drive de
+     l'utilisateur, d'où part aussi le récapitulatif PDF du dimanche. Fusion jour par
+     jour : pour chaque date, la version modifiée le plus récemment l'emporte. */
+  function mergeData(a, b) {
+    a = a || {}; b = b || {};
+    var la = a.logs || {}, lb = b.logs || {}, sa = a.stamps || {}, sb = b.stamps || {};
+    var out = { logs: {}, stamps: {}, choices: {}, choicesStamp: 0 };
+    var dates = {};
+    [la, lb, sa, sb].forEach(function (o) { Object.keys(o).forEach(function (d) { dates[d] = 1; }); });
+    Object.keys(dates).forEach(function (d) {
+      var ta = sa[d] || 0, tb = sb[d] || 0;
+      var useB = tb > ta || (tb === ta && !la[d] && lb[d]);
+      var src = useB ? lb : la;
+      if (src[d] && Object.keys(src[d]).length) out.logs[d] = JSON.parse(JSON.stringify(src[d]));
+      if (ta || tb) out.stamps[d] = Math.max(ta, tb);
+    });
+    var cb = (b.choicesStamp || 0) > (a.choicesStamp || 0);
+    out.choices = JSON.parse(JSON.stringify((cb ? b.choices : a.choices) || {}));
+    out.choicesStamp = Math.max(a.choicesStamp || 0, b.choicesStamp || 0);
+    return out;
+  }
+
+  var Cloud = (function () {
+    var URL_KEY = STORAGE_KEY + "-sauvegarde-url", LAST_KEY = STORAGE_KEY + "-sauvegarde-derniere";
+    var timer = null, busy = false, again = false, dirty = false, status = "";
+    function enabled() { return !!PROGRAM.cloudBackup; }
+    function url() { try { return localStorage.getItem(URL_KEY) || ""; } catch (e) { return ""; } }
+    function summary() {
+      var sessions = {};
+      Object.keys(PROGRAM.sessions).forEach(function (k) {
+        var s = PROGRAM.sessions[k];
+        sessions[k] = { title: s.title, exercises: s.exercises.map(function (ex) { return { id: ex.id, name: ex.name, sets: ex.sets }; }) };
+      });
+      return { appName: PROGRAM.appName, sessions: sessions, week: PROGRAM.week };
+    }
+    function payload() { return JSON.stringify({ app: PROGRAM.appName, program: summary(), data: db }); }
+    function setStatus(t) { status = t; var n = document.getElementById("cloud-status"); if (n) n.textContent = t; }
+    function lastText() {
+      var t = +localStorage.getItem(LAST_KEY);
+      if (!t) return "jamais";
+      var d = new Date(t);
+      return fmtDate(keyOf(d)) + " à " + pad(d.getHours()) + "h" + pad(d.getMinutes());
+    }
+    function sync() {
+      if (!enabled() || !url()) return Promise.resolve(false);
+      if (busy) { again = true; return Promise.resolve(false); }
+      busy = true; dirty = false;
+      setStatus("Sauvegarde en cours…");
+      return fetch(url(), { method: "POST", body: payload(), headers: { "Content-Type": "text/plain;charset=utf-8" } })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+          if (!res || !res.ok) throw new Error((res && res.error) || "réponse invalide");
+          var before = JSON.stringify(db.logs);
+          var m = mergeData(db, res.data);
+          db.logs = m.logs; db.stamps = m.stamps; db.choices = m.choices; db.choicesStamp = m.choicesStamp;
+          save();
+          localStorage.setItem(LAST_KEY, String(Date.now()));
+          setStatus("Sauvegardé en ligne — " + lastText());
+          if (JSON.stringify(db.logs) !== before && currentWeek !== null) renderHome(currentWeek);
+          return true;
+        })
+        .catch(function () {
+          dirty = true;
+          setStatus("Pas de connexion — sauvegarde en attente (dernière : " + lastText() + ")");
+          return false;
+        })
+        .then(function (ok) {
+          busy = false;
+          if (again) { again = false; sync(); }
+          return ok;
+        });
+    }
+    function schedule() {
+      if (!enabled() || !url()) return;
+      dirty = true;
+      clearTimeout(timer);
+      timer = setTimeout(sync, 3000);
+    }
+    // Quand l'appli passe en arrière-plan, on envoie tout de suite ce qui reste
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "hidden" && dirty && url() && navigator.sendBeacon) {
+        clearTimeout(timer);
+        if (navigator.sendBeacon(url(), new Blob([payload()], { type: "text/plain;charset=utf-8" }))) dirty = false;
+      } else if (document.visibilityState === "visible") sync();
+    });
+    window.addEventListener("online", function () { if (dirty) sync(); });
+
+    function panel() {
+      if (!enabled()) return null;
+      var box = el("section", { cls: "cloud" });
+      var on = !!url();
+      box.appendChild(el("h2", { text: on ? "☁️ Sauvegarde en ligne activée" : "⚠️ Sauvegarde en ligne non activée" }));
+      box.appendChild(el("p", { id: "cloud-status", cls: "cloud-status", text: on
+        ? (status || "Dernière sauvegarde : " + lastText())
+        : "Tes saisies ne sont que sur ce téléphone. Active la sauvegarde pour ne jamais les perdre et recevoir le récap PDF du dimanche." }));
+      var form = el("div", { cls: "cloud-form" + (on ? " hidden" : "") });
+      var input = el("input", { type: "url", placeholder: "https://script.google.com/macros/s/…/exec", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+      input.value = url();
+      var msg = el("p", { cls: "cloud-msg" });
+      form.appendChild(input);
+      form.appendChild(el("button", { type: "button", cls: "cloud-btn", text: "Activer la sauvegarde", onclick: function () {
+        var u = input.value.trim();
+        if (!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(u)) { msg.textContent = "Colle l'adresse de l'appli web Google (elle commence par https://script.google.com/…)."; return; }
+        msg.textContent = "Connexion…";
+        var old = url();
+        localStorage.setItem(URL_KEY, u);
+        sync().then(function (ok) {
+          if (ok) { msg.textContent = ""; renderHome(currentWeek || 0); }
+          else { if (old) localStorage.setItem(URL_KEY, old); else localStorage.removeItem(URL_KEY); msg.textContent = "Échec : vérifie l'adresse et ta connexion, puis réessaie."; }
+        });
+      } }));
+      if (on) form.appendChild(el("button", { type: "button", cls: "cloud-link", text: "Désactiver", onclick: function () {
+        if (confirm("Désactiver la sauvegarde en ligne sur ce téléphone ? (Les données déjà sauvegardées restent sur ton Google Drive.)")) {
+          localStorage.removeItem(URL_KEY); renderHome(currentWeek || 0);
+        }
+      } }));
+      form.appendChild(msg);
+      box.appendChild(form);
+      var links = el("p", { cls: "cloud-links" });
+      if (on) {
+        links.appendChild(el("button", { type: "button", cls: "cloud-link", text: "Sauvegarder maintenant", onclick: function () { sync(); } }));
+        links.appendChild(el("button", { type: "button", cls: "cloud-link", text: "Modifier l'adresse", onclick: function () { form.classList.toggle("hidden"); } }));
+      }
+      links.appendChild(el("a", { cls: "cloud-link", href: "sauvegarde/", text: "Comment l'activer ?" }));
+      box.appendChild(links);
+      return box;
+    }
+    return { sync: sync, schedule: schedule, panel: panel };
+  })();
 
   // Demande au navigateur de ne pas purger le stockage
   if (navigator.storage && navigator.storage.persist) {
@@ -156,6 +301,8 @@
       list.appendChild(el("li", null, [item]));
     });
     app.appendChild(list);
+    var cp = Cloud.panel();
+    if (cp) app.appendChild(cp);
     window.scrollTo(0, 0);
   }
 
@@ -227,8 +374,8 @@
       var n = sel.value;
       if (n === ex.name) delete db.choices[ex.id]; else db.choices[ex.id] = n;
       var e = entryOf(date, ex);
-      if (e) e.name = n;
-      save();
+      if (e) { e.name = n; db.stamps[date] = Date.now(); }
+      changed(null);
       card.replaceWith(exerciseCard(date, ex, idx));
     });
     card.appendChild(el("p", { cls: "meta" }, [
@@ -297,7 +444,7 @@
       while (sets.length && !hasValue(sets[sets.length - 1])) sets.pop();
       if (!sets.length) delete day[ex.id];
       if (!Object.keys(day).length) delete db.logs[date];
-      save();
+      changed(date);
     });
     return el("label", { cls: "f" }, [input, el("span", { text: label })]);
   }
@@ -321,6 +468,7 @@
   // Si une autre instance a modifié les données
   window.addEventListener("storage", function (e) { if (e.key === STORAGE_KEY) db = load(); });
   route();
+  Cloud.sync();
 
   /* ---------- Service worker ---------- */
   if ("serviceWorker" in navigator) {

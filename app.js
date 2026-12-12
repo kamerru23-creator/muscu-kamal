@@ -186,7 +186,8 @@
     var area = el("textarea", { rows: "3", placeholder: "Colle ici les données copiées depuis l'autre icône…", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
     box.appendChild(el("p", { cls: "tr-help", text: "1. Dans l'ancienne icône : « Copier mes données ». 2. Dans la nouvelle : colle-les ci-dessous puis « Importer ». Rien n'est effacé : seules les saisies manquantes sont ajoutées." }));
     box.appendChild(el("button", { type: "button", cls: "tr-btn", text: "Copier mes données", onclick: function () {
-      var txt = MARK + JSON.stringify(db);
+      // Encodé en base64 : uniquement lettres/chiffres, rien que le clavier ou le presse-papiers puisse abîmer
+      var txt = MARK + btoa(unescape(encodeURIComponent(JSON.stringify(db))));
       var n = Object.keys(db.logs).length;
       function ok() { msg.textContent = "✓ Copié (" + n + " jour" + (n > 1 ? "s" : "") + " de séances). Ouvre la nouvelle icône et colle."; }
       function fallback() { area.value = txt; area.focus(); area.select(); try { document.execCommand("copy"); ok(); } catch (e) { msg.textContent = "Sélectionne le texte et copie-le."; } }
@@ -194,10 +195,14 @@
     } }));
     box.appendChild(area);
     box.appendChild(el("button", { type: "button", cls: "tr-btn", text: "Importer", onclick: function () {
-      var t = area.value.trim();
-      if (t.indexOf(MARK) === 0) t = t.slice(MARK.length);
-      var data;
-      try { data = JSON.parse(t); } catch (e) { msg.textContent = "Données illisibles : recopie-les depuis l'ancienne icône."; return; }
+      var data = decodeTransfer(area.value);
+      if (data === "lien") { msg.textContent = "Tu as collé un lien, pas tes données. Retourne dans l'ancienne icône, touche « Copier mes données », puis reviens coller ici sans rien copier entre-temps."; return; }
+      if (data === "vide") { msg.textContent = "La case est vide : appuie longuement dedans puis « Coller »."; return; }
+      if (!data) {
+        var v = area.value.trim();
+        msg.textContent = "Données illisibles (" + v.length + " caractères, début : « " + v.slice(0, 25) + "… »). Recopie-les depuis l'ancienne icône.";
+        return;
+      }
       if (!data || typeof data !== "object" || !data.logs) { msg.textContent = "Ce ne sont pas des données de l'appli."; return; }
       var added = 0;
       Object.keys(data.logs).forEach(function (d) {
@@ -217,6 +222,20 @@
     } }));
     box.appendChild(msg);
     return box;
+  }
+  // Lecture tolérante : nouveau format (base64) ou ancien (JSON), espaces et guillemets typographiques corrigés
+  function decodeTransfer(raw) {
+    var t = String(raw || "").trim();
+    if (!t) return "vide";
+    var i = t.indexOf(MARK);
+    if (i >= 0) t = t.slice(i + MARK.length);
+    else if (/^https?:\/\//i.test(t)) return "lien";
+    var b = t.replace(/\s+/g, "");
+    try { return JSON.parse(decodeURIComponent(escape(atob(b)))); } catch (e) {}
+    var j = t.replace(/[\u201C\u201D\u201E\u00AB\u00BB\u2033]/g, '"').replace(/[\u2018\u2019]/g, "'");
+    var a = j.indexOf("{"), z = j.lastIndexOf("}");
+    if (a >= 0 && z > a) { try { return JSON.parse(j.slice(a, z + 1)); } catch (e) {} }
+    return null;
   }
   function slotName(slot) {
     var n = slot;
